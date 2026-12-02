@@ -163,7 +163,7 @@ Deno.serve(async (req) => {
     {
       source: "linkedin_indeed",
       actor: "agenttoolworks~linkedin-indeed-jobs-scraper",
-      input: { keywords: searchKeyword, location: searchLocation, country: "IN" },
+      input: { keywords: searchKeyword, location: searchLocation, country: "IN", boards: ["linkedin", "indeed"], maxResultsPerBoard: 10, includeDescription: false, indeedDescriptions: false, datePosted: "week" },
       cap: 0.50,
     },
   ];
@@ -171,7 +171,7 @@ Deno.serve(async (req) => {
     try {
       const rows = await runApifyActor(apifyToken, source.actor, source.input, source.cap);
       return { source: source.source, jobs: rows.map((job) => {
-        const detected = firstString(job, ["source", "platform", "jobBoard", "site"]).toLowerCase();
+        const detected = firstString(job, ["provider", "source", "platform", "jobBoard", "site"]).toLowerCase();
         const portal = source.source === "naukri" ? "naukri" :
           /indeed/.test(detected) ? "indeed" : /linkedin/.test(detected) ? "linkedin" : "linkedin_indeed";
         return normalizeApifyJob(job, portal);
