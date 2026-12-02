@@ -63,7 +63,7 @@ Deno.serve(async (req) => {
     const { data } = await admin.from("resumes")
       .select("extracted_text")
       .eq("user_id", user.id)
-      .order("created_at", { ascending: false })
+      .order("uploaded_at", { ascending: false })
       .limit(1)
       .maybeSingle();
     resume = String(data?.extracted_text || "");
