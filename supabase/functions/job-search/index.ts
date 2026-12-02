@@ -37,8 +37,7 @@ function extractResumeSkills(resume: string): string[] {
 
 function normalizeTimestamp(value: unknown): string | null {
   if (value === null || value === undefined || value === "") return null;
-  // Some job feeds return Unix seconds (e.g. 1796218257), while others return ISO strings.
-  if (typeof value === "number" || (typeof value === "string" && /^\\d{9,10}(?:\\.\\d+)?$/.test(value.trim()))) {
+  if (typeof value === "number" || (typeof value === "string" && /^\d{9,13}(?:\.\d+)?$/.test(value.trim()))) {
     const numeric = Number(value);
     const milliseconds = numeric < 1e12 ? numeric * 1000 : numeric;
     const date = new Date(milliseconds);
@@ -46,6 +45,56 @@ function normalizeTimestamp(value: unknown): string | null {
   }
   const date = new Date(String(value));
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+function firstString(job: any, keys: string[]): string {
+  for (const key of keys) {
+    const value = job?.[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+    if (typeof value === "number") return String(value);
+  }
+  return "";
+}
+
+function normalizeApifyJob(job: any, source: string): any | null {
+  const title = firstString(job, ["title", "jobTitle", "position", "role"]);
+  const company = firstString(job, ["company", "companyName", "company_name", "employer"]);
+  const location = firstString(job, ["location", "locations", "jobLocation", "city"]);
+  const description = firstString(job, ["description", "jobDescription", "job_description", "snippet"]);
+  const applyUrl = firstString(job, ["url", "jobUrl", "job_url", "link", "applyUrl", "apply_url"]);
+  const id = firstString(job, ["jobId", "job_id", "id", "jobKey", "jobKeyId"]) || applyUrl;
+  if (!title || !applyUrl || !id) return null;
+  const posted = job.postedAt ?? job.posted_at ?? job.postedDate ?? job.datePosted ??
+    job.date ?? job.createdAt ?? job.created_at ?? job.publicationDate ?? null;
+  const workMode = firstString(job, ["workMode", "work_mode", "workplaceType", "workplace_type"]);
+  return {
+    source, source_job_id: String(id), title, company: company || "Not listed",
+    location: Array.isArray(location) ? location.join(", ") : String(location || "India"),
+    work_mode: workMode || (/remote/i.test(String(location)) ? "Remote" : "Not specified"),
+    description, apply_url: applyUrl, posted_at: normalizeTimestamp(posted),
+  };
+}
+
+async function runApifyActor(token: string, actorId: string, input: unknown, capUsd = 0.33): Promise<any[]> {
+  const params = new URLSearchParams({
+    maxTotalChargeUsd: capUsd.toFixed(2),
+    maxItems: "10",
+    timeout: "120",
+    format: "json",
+    clean: "true",
+  });
+  const response = await fetch(`https://api.apify.com/v2/acts/${actorId}/run-sync-get-dataset-items?${params}`, {
+    method: "POST",
+    headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+    signal: AbortSignal.timeout(125_000),
+  });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    throw new Error(`Apify ${actorId} failed (${response.status}): ${detail.slice(0, 240)}`);
+  }
+  const data = await response.json();
+  return Array.isArray(data) ? data : Array.isArray(data?.items) ? data.items : [];
 }
 
 function ageInDays(dateValue: string | null | undefined): number | null {
@@ -94,44 +143,40 @@ Deno.serve(async (req) => {
   const location = String(body.location || "Mumbai Remote");
   const locationText = location.toLowerCase();
   // Use only resume-derived technologies as search terms; do not use the editable role/query field.
-  const searchTerms = resumeSkills.slice(0, 6);
-  const remotiveSearches = await Promise.all(searchTerms.slice(0, 4).map(async (skill) => {
-    const response = await fetch("https://remotive.com/api/remote-jobs?search=" + encodeURIComponent(skill))
-      .catch(() => null);
-    if (!response?.ok) return [];
-    const payload = await response.json().catch(() => ({}));
-    return payload.jobs || [];
-  }));
-  const arbeitnowResponse = await fetch("https://www.arbeitnow.com/api/job-board-api")
-    .catch(() => null);
-  const arbeitnowPayload = arbeitnowResponse?.ok
-    ? await arbeitnowResponse.json().catch(() => ({ data: [] }))
-    : { data: [] };
+  const searchTerms = resumeSkills.slice(0, 4);
+  const apifyToken = Deno.env.get("APIFY_API_TOKEN");
+  if (!apifyToken) {
+    return reply({ error: "Apify is not configured yet. Add APIFY_API_TOKEN to Supabase Edge Function secrets, then retry." }, 503);
+  }
 
-  const candidates = [
-    ...(arbeitnowPayload.data || []).map((job: any) => ({
-      source: "arbeitnow",
-      source_job_id: String(job.slug || job.url),
-      title: job.title,
-      company: job.company_name,
-      location: job.location,
-      work_mode: job.remote ? "Remote" : "On-site",
-      description: job.description,
-      apply_url: job.url,
-      posted_at: normalizeTimestamp(job.created_at),
-    })),
-    ...remotiveSearches.flat().map((job: any) => ({
-      source: "remotive",
-      source_job_id: String(job.id),
-      title: job.title,
-      company: job.company_name,
-      location: job.candidate_required_location,
-      work_mode: "Remote",
-      description: job.description,
-      apply_url: job.url,
-      posted_at: normalizeTimestamp(job.publication_date),
-    })),
+  const searchKeyword = searchTerms.join(" ");
+  const searchLocation = /mumbai/i.test(location) ? "Mumbai, Maharashtra, India" : location;
+  const apifySources = [
+    {
+      source: "naukri",
+      actor: "data-for-agents~naukri-jobs-scraper",
+      input: { keywords: searchTerms, locations: [searchLocation], maxJobs: 10 },
+    },
+    {
+      source: "linkedin",
+      actor: "socialscrapers~linkedin-jobs-scraper",
+      input: { searches: [{ keywords: searchKeyword, location: searchLocation, datePosted: "pastWeek", maxJobs: 10 }], maxJobsPerSearch: 10 },
+    },
+    {
+      source: "indeed",
+      actor: "unfenced-group~indeed-in-scraper",
+      input: { query: `${searchKeyword} ${searchLocation}` },
+    },
   ];
+  const apifyResults = await Promise.all(apifySources.map(async (source) => {
+    try {
+      const rows = await runApifyActor(apifyToken, source.actor, source.input, 0.33);
+      return { source: source.source, jobs: rows.map((job) => normalizeApifyJob(job, source.source)).filter(Boolean), error: null };
+    } catch (error) {
+      return { source: source.source, jobs: [], error: error instanceof Error ? error.message : "Actor failed" };
+    }
+  }));
+  const candidates = apifyResults.flatMap((result) => result.jobs);
 
   const unique = new Map<string, any>();
   for (const job of candidates) {
@@ -182,6 +227,7 @@ Deno.serve(async (req) => {
     jobs: ranked,
     count: ranked.length,
     skills_used: resumeSkills,
-    note: "Search terms came only from technologies detected in your resume. Matching is intentionally flexible; roles are ranked by skill overlap, not rejected by strict title or score rules.",
+    note: "Indian portal listings fetched through Apify from Naukri, LinkedIn and Indeed India. Search terms came only from technologies detected in your resume.",
+    sources: apifyResults.map(({source, jobs, error}) => ({source, count: jobs.length, error})),
   });
 });
