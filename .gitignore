@@ -1,0 +1,7 @@
+.env
+.env.*
+!.env.example
+frontend/config.js
+node_modules/
+dist/
+.DS_Store
