@@ -151,27 +151,31 @@ Deno.serve(async (req) => {
 
   const searchKeyword = searchTerms.join(" ");
   const searchLocation = /mumbai/i.test(location) ? "Mumbai, Maharashtra, India" : location;
+  // Two capped runs only: Naukri $0.50 + LinkedIn/Indeed combined $0.50.
+  // The API enforces maxTotalChargeUsd per run, so the sum cannot exceed $1.00.
   const apifySources = [
     {
       source: "naukri",
       actor: "data-for-agents~naukri-jobs-scraper",
       input: { keywords: searchTerms, locations: [searchLocation], maxJobs: 10 },
+      cap: 0.50,
     },
     {
-      source: "linkedin",
-      actor: "socialscrapers~linkedin-jobs-scraper",
-      input: { searches: [{ keywords: searchKeyword, location: searchLocation, datePosted: "pastWeek", maxJobs: 10 }], maxJobsPerSearch: 10 },
-    },
-    {
-      source: "indeed",
-      actor: "unfenced-group~indeed-in-scraper",
-      input: { query: `${searchKeyword} ${searchLocation}` },
+      source: "linkedin_indeed",
+      actor: "agenttoolworks~linkedin-indeed-jobs-scraper",
+      input: { keywords: searchKeyword, location: searchLocation, country: "IN" },
+      cap: 0.50,
     },
   ];
   const apifyResults = await Promise.all(apifySources.map(async (source) => {
     try {
-      const rows = await runApifyActor(apifyToken, source.actor, source.input, 0.33);
-      return { source: source.source, jobs: rows.map((job) => normalizeApifyJob(job, source.source)).filter(Boolean), error: null };
+      const rows = await runApifyActor(apifyToken, source.actor, source.input, source.cap);
+      return { source: source.source, jobs: rows.map((job) => {
+        const detected = firstString(job, ["source", "platform", "jobBoard", "site"]).toLowerCase();
+        const portal = source.source === "naukri" ? "naukri" :
+          /indeed/.test(detected) ? "indeed" : /linkedin/.test(detected) ? "linkedin" : "linkedin_indeed";
+        return normalizeApifyJob(job, portal);
+      }).filter(Boolean), error: null };
     } catch (error) {
       return { source: source.source, jobs: [], error: error instanceof Error ? error.message : "Actor failed" };
     }
