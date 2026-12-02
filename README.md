@@ -2,29 +2,22 @@
 
 Mobile-first job-search assistant for backend and AI engineering roles.
 
-## Features
-- Supabase email/password authentication
-- Private PDF/TXT resume upload with browser-side PDF text extraction
-- Job discovery from public Arbeitnow and Remotive feeds
-- Heuristic keyword/resume matching with location scoring
-- Save jobs and prepare application drafts for review
-- External portal shortcuts (LinkedIn, Naukri, Indeed, Wellfound, Foundit, Glassdoor, Cutshort, Instahyre, Hirist)
-- PWA manifest for Android home-screen installation
+- Supabase email/password sign-up and login
+- Google OAuth sign-in / first-time sign-up (enable Google provider in Supabase Auth)
+- Private PDF/TXT resume upload
+- Public job discovery from Arbeitnow and Remotive
+- Keyword/resume relevance scoring
+- Flexible package preference: negotiable by default; salary is not a hard filter
+- Save jobs and prepare application drafts for human review
+- Portal shortcuts; no protected-site scraping or automatic external submissions
 
-## Stack
-Static HTML/CSS/JS frontend · Supabase Auth/Postgres/Storage/Edge Functions · Vercel hosting.
+## Deploy
+The frontend is in `frontend/`. The Supabase schema and Edge Functions are in `supabase/`.
+Use `frontend/config.js` for the Supabase project URL and browser-safe publishable key. It contains no service-role secret.
+Run the SQL migration, create the private `private-resumes` bucket with user-folder policies, deploy both Edge Functions with JWT verification, and host the frontend on Vercel.
 
-## Setup
-1. Run `supabase/migrations/001_initial_schema.sql` in the Supabase SQL editor.
-2. Create a **private** Storage bucket named `private-resumes`, max 10 MB, PDF and TXT MIME types.
-3. Copy `frontend/config.example.js` to `frontend/config.js`; set the Supabase URL and publishable key.
-4. Deploy `job-search` and `prepare-application` Edge Functions with JWT verification enabled.
-5. Deploy the contents of `frontend/` to Vercel.
+## Google OAuth setup
+In Supabase Dashboard → Authentication → Providers → Google, enable Google and add the Google OAuth Client ID and Client Secret from Google Cloud Console. Add the deployed site URL and its `https://<project-ref>.supabase.co/auth/v1/callback` callback URL to the Google OAuth client. Add the deployed site URL to Supabase Auth URL Configuration → Redirect URLs. Google OAuth cannot complete until these provider credentials and URLs are configured.
 
-Never put a service-role key in frontend code or commit it. The functions use Supabase's server-side environment secrets.
-
-## Initial target profile
-₹6–8 LPA · Mumbai and Remote · Python Backend, Django/DRF, Backend Software Engineer, AI Backend/GenAI Engineer.
-
-## Limitations
-Search ranking is keyword-based, not an embedding/LLM ranker. Salary data is often missing and is not a guaranteed strict filter. Portal shortcuts hand off to external sites; protected portals are not scraped and applications are never submitted automatically. Drafts require human review and approval.
+## Security
+RLS is enabled on user-owned tables. Resume storage must remain private. Never expose a service-role key. Application drafts do not submit applications.
