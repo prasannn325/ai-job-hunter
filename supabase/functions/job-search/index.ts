@@ -149,7 +149,19 @@ Deno.serve(async (req) => {
 
   if (ranked.length) {
     const admin = createClient(url, serviceKey);
-    const { error } = await admin.from("jobs").upsert(ranked, { onConflict: "source,source_job_id" });
+    // Persist only columns that exist in public.jobs. Match metadata is response-only.
+    const rowsToPersist = ranked.map((job: any) => ({
+      source: job.source,
+      source_job_id: job.source_job_id,
+      title: job.title,
+      company: job.company,
+      location: job.location,
+      work_mode: job.work_mode,
+      description: job.description,
+      apply_url: job.apply_url,
+      posted_at: job.posted_at,
+    }));
+    const { error } = await admin.from("jobs").upsert(rowsToPersist, { onConflict: "source,source_job_id" });
     if (error) return reply({ error: error.message }, 500);
   }
 
