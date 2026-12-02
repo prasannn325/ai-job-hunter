@@ -242,8 +242,12 @@ Deno.serve(async (req) => {
       apply_url: job.apply_url,
       posted_at: job.posted_at,
     }));
-    const { error } = await admin.from("jobs").upsert(rowsToPersist, { onConflict: "source,source_job_id" });
+    const { data: persisted, error } = await admin.from("jobs")
+      .upsert(rowsToPersist, { onConflict: "source,source_job_id" })
+      .select("id,source,source_job_id");
     if (error) return reply({ error: error.message }, 500);
+    const ids = new Map((persisted || []).map((row: any) => [row.source + ":" + row.source_job_id, row.id]));
+    for (const job of ranked) job.id = ids.get(job.source + ":" + job.source_job_id) || null;
   }
 
   return reply({
