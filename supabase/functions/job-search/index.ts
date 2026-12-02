@@ -35,6 +35,19 @@ function extractResumeSkills(resume: string): string[] {
   }))];
 }
 
+function normalizeTimestamp(value: unknown): string | null {
+  if (value === null || value === undefined || value === "") return null;
+  // Some job feeds return Unix seconds (e.g. 1796218257), while others return ISO strings.
+  if (typeof value === "number" || (typeof value === "string" && /^\\d{9,10}(?:\\.\\d+)?$/.test(value.trim()))) {
+    const numeric = Number(value);
+    const milliseconds = numeric < 1e12 ? numeric * 1000 : numeric;
+    const date = new Date(milliseconds);
+    return Number.isNaN(date.getTime()) ? null : date.toISOString();
+  }
+  const date = new Date(String(value));
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
 function ageInDays(dateValue: string | null | undefined): number | null {
   if (!dateValue) return null;
   const date = new Date(dateValue);
@@ -105,7 +118,7 @@ Deno.serve(async (req) => {
       work_mode: job.remote ? "Remote" : "On-site",
       description: job.description,
       apply_url: job.url,
-      posted_at: job.created_at,
+      posted_at: normalizeTimestamp(job.created_at),
     })),
     ...remotiveSearches.flat().map((job: any) => ({
       source: "remotive",
@@ -116,7 +129,7 @@ Deno.serve(async (req) => {
       work_mode: "Remote",
       description: job.description,
       apply_url: job.url,
-      posted_at: job.publication_date,
+      posted_at: normalizeTimestamp(job.publication_date),
     })),
   ];
 
