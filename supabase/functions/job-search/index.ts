@@ -59,19 +59,29 @@ function firstString(job: any, keys: string[]): string {
 function normalizeApifyJob(job: any, source: string): any | null {
   const title = firstString(job, ["title", "jobTitle", "position", "role"]);
   const company = firstString(job, ["company", "companyName", "company_name", "employer"]);
-  const location = firstString(job, ["location", "locations", "jobLocation", "city"]);
-  const description = firstString(job, ["description", "jobDescription", "job_description", "snippet"]);
-  const applyUrl = firstString(job, ["url", "jobUrl", "job_url", "link", "applyUrl", "apply_url"]);
-  const id = firstString(job, ["jobId", "job_id", "id", "jobKey", "jobKeyId"]) || applyUrl;
+  const loc = job.location;
+  const location = typeof loc === "object" && loc !== null
+    ? firstString(loc, ["raw", "city", "name"])
+    : firstString(job, ["location", "locations", "jobLocation", "city"]);
+  const description = firstString(job, ["descriptionText", "description", "jobDescription", "job_description", "snippet"]);
+  const applyUrl = firstString(job, ["jobUrl", "url", "job_url", "link", "applyUrl", "apply_url"]);
+  const id = firstString(job, ["jobKey", "jobId", "job_id", "id", "jobKeyId"]) || applyUrl;
   if (!title || !applyUrl || !id) return null;
-  const posted = job.postedAt ?? job.posted_at ?? job.postedDate ?? job.datePosted ??
-    job.date ?? job.createdAt ?? job.created_at ?? job.publicationDate ?? null;
-  const workMode = firstString(job, ["workMode", "work_mode", "workplaceType", "workplace_type"]);
+  const posted = job.datePublished ?? job.dateOnIndeed ?? job.postedAt ?? job.posted_at ??
+    job.postedDate ?? job.datePosted ?? job.date ?? job.createdAt ?? job.created_at ?? null;
+  const remote = loc?.isRemote === true || job.isRemote === true;
+  const workMode = firstString(job, ["workMode", "work_mode", "workplaceType", "workplace_type"]) ||
+    (remote ? "Remote" : /hybrid/i.test(description) ? "Hybrid" : "On-site");
+  const salary = job.salary || {};
   return {
     source, source_job_id: String(id), title, company: company || "Not listed",
-    location: Array.isArray(location) ? location.join(", ") : String(location || "India"),
-    work_mode: workMode || (/remote/i.test(String(location)) ? "Remote" : "Not specified"),
-    description, apply_url: applyUrl, posted_at: normalizeTimestamp(posted),
+    location: location || "India", work_mode: workMode, description, apply_url: applyUrl,
+    posted_at: normalizeTimestamp(posted),
+    salary_min: Number(salary.salaryMin ?? job.salaryMin ?? job.salary_min) || null,
+    salary_max: Number(salary.salaryMax ?? job.salaryMax ?? job.salary_max) || null,
+    salary_text: firstString(salary, ["salaryText"]) || firstString(job, ["salary", "salaryText"]),
+    salary_currency: firstString(salary, ["salaryCurrency"]) || "INR",
+    salary_type: firstString(salary, ["salaryType"]) || "YEAR",
   };
 }
 
@@ -149,33 +159,33 @@ Deno.serve(async (req) => {
     return reply({ error: "Apify is not configured yet. Add APIFY_API_TOKEN to Supabase Edge Function secrets, then retry." }, 503);
   }
 
+  const selectedPortals = Array.isArray(body.portals)
+    ? body.portals.filter((p: string) => ["naukri", "indeed"].includes(p))
+    : ["naukri", "indeed"];
+  if (!selectedPortals.length) return reply({ error: "Select at least one supported job portal: Naukri or Indeed India." }, 400);
+  const filters = body.filters || {};
+  const postedWithin = ["1", "3", "7", "14"].includes(String(filters.postedWithin)) ? String(filters.postedWithin) : "";
   const searchKeyword = searchTerms.join(" ");
-  const searchLocation = /mumbai/i.test(location) ? "Mumbai, Maharashtra, India" : location;
-  // Two capped runs only: Naukri $0.50 + LinkedIn/Indeed combined $0.50.
-  // The API enforces maxTotalChargeUsd per run, so the sum cannot exceed $1.00.
+  const searchLocation = /mumbai/i.test(location) ? "Mumbai" : location;
+  // Each selected portal receives its own hard $0.50 run cap; total actor spend <= $1.
   const apifySources = [
-    {
+    ...(selectedPortals.includes("naukri") ? [{
       source: "naukri",
       actor: "data-for-agents~naukri-jobs-scraper",
-      input: { keywords: searchTerms, locations: [searchLocation], maxJobs: 10 },
+      input: { keywords: searchTerms, locations: [searchLocation], maxJobs: 20 },
       cap: 0.50,
-    },
-    {
-      source: "linkedin_indeed",
-      actor: "agenttoolworks~linkedin-indeed-jobs-scraper",
-      input: { keywords: searchKeyword, location: searchLocation, country: "IN", boards: ["linkedin", "indeed"], maxResultsPerBoard: 10, includeDescription: false, indeedDescriptions: false, datePosted: "week" },
+    }] : []),
+    ...(selectedPortals.includes("indeed") ? [{
+      source: "indeed",
+      actor: "unfenced-group~indeed-in-scraper",
+      input: { query: searchKeyword, location: searchLocation, sort: "date", fromDays: postedWithin, maxItems: 20 },
       cap: 0.50,
-    },
+    }] : []),
   ];
   const apifyResults = await Promise.all(apifySources.map(async (source) => {
     try {
       const rows = await runApifyActor(apifyToken, source.actor, source.input, source.cap);
-      return { source: source.source, jobs: rows.map((job) => {
-        const detected = firstString(job, ["provider", "source", "platform", "jobBoard", "site"]).toLowerCase();
-        const portal = source.source === "naukri" ? "naukri" :
-          /indeed/.test(detected) ? "indeed" : /linkedin/.test(detected) ? "linkedin" : "linkedin_indeed";
-        return normalizeApifyJob(job, portal);
-      }).filter(Boolean), error: null };
+      return { source: source.source, jobs: rows.map((job) => normalizeApifyJob(job, source.source)).filter(Boolean), error: null };
     } catch (error) {
       return { source: source.source, jobs: [], error: error instanceof Error ? error.message : "Actor failed" };
     }
@@ -188,6 +198,9 @@ Deno.serve(async (req) => {
     if (job.title && job.apply_url && !unique.has(key)) unique.set(key, job);
   }
 
+  const minSalary = Number(filters.minSalaryLpa) > 0 ? Number(filters.minSalaryLpa) * 100000 : null;
+  const maxSalary = Number(filters.maxSalaryLpa) > 0 ? Number(filters.maxSalaryLpa) * 100000 : null;
+  const workModeFilter = String(filters.workMode || "any").toLowerCase();
   const ranked = [...unique.values()].map((job: any) => {
     const searchable = [job.title, job.description, job.company].join(" ").toLowerCase();
     const matchedSkills = resumeSkills.filter((skill) => searchable.includes(skill.toLowerCase()));
@@ -195,17 +208,23 @@ Deno.serve(async (req) => {
     const locationMatch =
       locationText.includes("remote") && (job.work_mode === "Remote" || /remote|worldwide|anywhere|india|asia|global/i.test(locationTextForJob)) ||
       locationText.includes("mumbai") && /mumbai|maharashtra|india/i.test(locationTextForJob);
-    // Soft ranking only: no rigid title, score, date, or salary rejection.
     const score = Math.min(100, matchedSkills.length * 16 + (locationMatch ? 8 : 0));
-    return {
-      ...job,
-      matched_skills: matchedSkills,
-      match_score: score,
-      age_days: ageInDays(job.posted_at),
-      salary: null,
-    };
+    const age = ageInDays(job.posted_at);
+    return { ...job, matched_skills: matchedSkills, match_score: score, age_days: age };
   })
     .filter((job: any) => job.matched_skills.length > 0)
+    .filter((job: any) => !postedWithin || job.age_days === null || job.age_days <= Number(postedWithin))
+    .filter((job: any) => workModeFilter === "any" ||
+      (workModeFilter === "remote" && /remote/i.test(job.work_mode)) ||
+      (workModeFilter === "hybrid" && /hybrid/i.test(job.work_mode)) ||
+      (workModeFilter === "onsite" && /on.?site|office/i.test(job.work_mode)))
+    .filter((job: any) => {
+      const known = job.salary_min !== null || job.salary_max !== null;
+      if (!known) return true;
+      if (minSalary !== null && job.salary_max !== null && job.salary_max < minSalary) return false;
+      if (maxSalary !== null && job.salary_min !== null && job.salary_min > maxSalary) return false;
+      return true;
+    })
     .sort((a: any, b: any) => b.match_score - a.match_score)
     .slice(0, 60);
 
@@ -231,7 +250,8 @@ Deno.serve(async (req) => {
     jobs: ranked,
     count: ranked.length,
     skills_used: resumeSkills,
-    note: "Indian portal listings fetched through Apify from Naukri, LinkedIn and Indeed India. Search terms came only from technologies detected in your resume.",
+    note: "Search results are limited to your selected portals. LinkedIn is not queried. Salary is only filtered when the listing discloses a salary.",
+    filters_applied: { portals: selectedPortals, workMode: workModeFilter, postedWithin: postedWithin || "any", minSalaryLpa: filters.minSalaryLpa || null, maxSalaryLpa: filters.maxSalaryLpa || null },
     sources: apifyResults.map(({source, jobs, error}) => ({source, count: jobs.length, error})),
   });
 });
