@@ -154,7 +154,7 @@ Deno.serve(async (req) => {
   const locationText = location.toLowerCase();
   // Search multiple role families, not only exact resume keywords. Resume skills are additional discovery terms.
   const requestedRoles = String(body.query || "Python Developer, AI Developer, Full Stack Developer, GenAI Developer")
-    .split(/[,;\\n]+/).map((x) => x.trim()).filter(Boolean).slice(0, 8);
+    .split(/[,;\n]+/).map((x) => x.trim()).filter(Boolean).slice(0, 8);
   const roleTerms = requestedRoles.length ? requestedRoles : ["Python Developer", "AI Developer", "Full Stack Developer", "GenAI Developer"];
   const searchTerms = [...new Set([...roleTerms, ...resumeSkills.slice(0, 4)])].slice(0, 12);
   const apifyToken = Deno.env.get("APIFY_API_TOKEN");
@@ -218,11 +218,11 @@ Deno.serve(async (req) => {
     .map((job: any) => {
       const title = String(job.title || "").toLowerCase();
       const roles = roleTerms.map((r) => r.toLowerCase());
-      const titleMatch = roles.some((r) => title.includes(r) || r.split(/\\s+/).some((part) => part.length > 3 && title.includes(part)));
+      const titleMatch = roles.some((r) => title.includes(r) || r.split(/\s+/).some((part) => part.length > 3 && title.includes(part)));
       const familyMatch = /python|django|backend|full.?stack|software engineer|machine learning|\bai\b|gen.?ai|llm|data engineer|ml engineer|automation/i.test(title);
       const skillMatch = job.matched_skills.length > 0 || (job.job_skills || []).some((s: string) => resumeSkills.some((r) => r.toLowerCase() === s.toLowerCase()));
       const expText = String(job.experience_text || "");
-      const expMatch = expText.match(/(\\d+)\\s*(?:-|to)\\s*(\\d+)\\s*(?:years?|yrs?)/i);
+      const expMatch = expText.match(/(\d+)\s*(?:-|to)\s*(\d+)\s*(?:years?|yrs?)/i);
       const minExp = job.experience_min ?? (expMatch ? Number(expMatch[1]) : null);
       const maxExp = job.experience_max ?? (expMatch ? Number(expMatch[2]) : null);
       // Broad early-career range: retain unknown experience and jobs starting at 0-3 years; do not reject on maximum years alone.
