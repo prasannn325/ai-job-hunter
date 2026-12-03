@@ -64,7 +64,7 @@ function normalizeApifyJob(job: any, source: string): any | null {
     ? firstString(loc, ["raw", "city", "name"])
     : firstString(job, ["location", "locations", "jobLocation", "city"]);
   const description = firstString(job, ["descriptionText", "description", "jobDescription", "job_description", "snippet"]);
-  const applyUrl = firstString(job, ["jobUrl", "url", "job_url", "link", "applyUrl", "apply_url"]);
+  const applyUrl = firstString(job, ["apply_url", "applyUrl", "jobUrl", "job_url", "url", "link"]);
   const id = firstString(job, ["jobKey", "jobId", "job_id", "id", "jobKeyId"]) || applyUrl;
   if (!title || !applyUrl || !id) return null;
   const posted = job.datePublished ?? job.dateOnIndeed ?? job.postedAt ?? job.posted_at ??
@@ -72,7 +72,7 @@ function normalizeApifyJob(job: any, source: string): any | null {
   const remote = loc?.isRemote === true || job.isRemote === true;
   const workMode = firstString(job, ["workMode", "work_mode", "workplaceType", "workplace_type"]) ||
     (remote ? "Remote" : /hybrid/i.test(description) ? "Hybrid" : "On-site");
-  const salary = job.salary || {};
+  const salary = job.salary || {};\n  const experience = firstString(job, ["experience", "experienceText", "experience_range", "experienceRange"]);\n  const expMin = Number(job.experience_min ?? job.minExperience ?? job.min_experience ?? job.experienceMin);\n  const expMax = Number(job.experience_max ?? job.maxExperience ?? job.max_experience ?? job.experienceMax);\n  const jobSkills = Array.isArray(job.skills) ? job.skills.filter((x: unknown) => typeof x === "string") : [];
   return {
     source, source_job_id: String(id), title, company: company || "Not listed",
     location: location || "India", work_mode: workMode, description, apply_url: applyUrl,
@@ -81,7 +81,7 @@ function normalizeApifyJob(job: any, source: string): any | null {
     salary_max: Number(salary.salaryMax ?? job.salaryMax ?? job.salary_max) || null,
     salary_text: firstString(salary, ["salaryText"]) || firstString(job, ["salary", "salaryText"]),
     salary_currency: firstString(salary, ["salaryCurrency"]) || "INR",
-    salary_type: firstString(salary, ["salaryType"]) || "YEAR",
+    salary_type: firstString(salary, ["salaryType"]) || "YEAR",\n    experience_min: Number.isFinite(expMin) ? expMin : null, experience_max: Number.isFinite(expMax) ? expMax : null,\n    experience_text: experience, job_skills: jobSkills,
   };
 }
 
@@ -152,8 +152,11 @@ Deno.serve(async (req) => {
 
   const location = String(body.location || "Mumbai Remote");
   const locationText = location.toLowerCase();
-  // Use only resume-derived technologies as search terms; do not use the editable role/query field.
-  const searchTerms = resumeSkills.slice(0, 4);
+  // Search multiple role families, not only exact resume keywords. Resume skills are additional discovery terms.
+  const requestedRoles = String(body.query || "Python Developer, AI Developer, Full Stack Developer, GenAI Developer")
+    .split(/[,;\\n]+/).map((x) => x.trim()).filter(Boolean).slice(0, 8);
+  const roleTerms = requestedRoles.length ? requestedRoles : ["Python Developer", "AI Developer", "Full Stack Developer", "GenAI Developer"];
+  const searchTerms = [...new Set([...roleTerms, ...resumeSkills.slice(0, 4)])].slice(0, 12);
   const apifyToken = Deno.env.get("APIFY_API_TOKEN");
   if (!apifyToken) {
     return reply({ error: "Apify is not configured yet. Add APIFY_API_TOKEN to Supabase Edge Function secrets, then retry." }, 503);
@@ -172,13 +175,13 @@ Deno.serve(async (req) => {
     ...(selectedPortals.includes("naukri") ? [{
       source: "naukri",
       actor: "data-for-agents~naukri-jobs-scraper",
-      input: { keywords: searchTerms, locations: [searchLocation], maxJobs: 20 },
+      input: { keywords: searchTerms, locations: [searchLocation], maxJobs: 60, postedWithin: postedWithin ? postedWithin+"d" : "any", workMode: filters.workMode === "remote" ? "remote" : filters.workMode === "hybrid" ? "hybrid" : filters.workMode === "onsite" ? "office" : "any", sortBy: "date", includeDescriptions: true },
       cap: 0.50,
     }] : []),
     ...(selectedPortals.includes("indeed") ? [{
       source: "indeed",
       actor: "unfenced-group~indeed-in-scraper",
-      input: { query: searchKeyword, location: searchLocation, sort: "date", fromDays: postedWithin, maxItems: 20 },
+      input: { query: roleTerms.join(" OR "), location: searchLocation, sort: "date", fromDays: postedWithin, maxItems: 60 },
       cap: 0.50,
     }] : []),
   ];
@@ -212,7 +215,25 @@ Deno.serve(async (req) => {
     const age = ageInDays(job.posted_at);
     return { ...job, matched_skills: matchedSkills, match_score: score, age_days: age };
   })
-    .filter((job: any) => job.matched_skills.length > 0)
+    .map((job: any) => {
+      const title = String(job.title || "").toLowerCase();
+      const roles = roleTerms.map((r) => r.toLowerCase());
+      const titleMatch = roles.some((r) => title.includes(r) || r.split(/\\s+/).some((part) => part.length > 3 && title.includes(part)));
+      const familyMatch = /python|django|backend|full.?stack|software engineer|machine learning|\bai\b|gen.?ai|llm|data engineer|ml engineer|automation/i.test(title);
+      const skillMatch = job.matched_skills.length > 0 || (job.job_skills || []).some((s: string) => resumeSkills.some((r) => r.toLowerCase() === s.toLowerCase()));
+      const expText = String(job.experience_text || "");
+      const expMatch = expText.match(/(\\d+)\\s*(?:-|to)\\s*(\\d+)\\s*(?:years?|yrs?)/i);
+      const minExp = job.experience_min ?? (expMatch ? Number(expMatch[1]) : null);
+      const maxExp = job.experience_max ?? (expMatch ? Number(expMatch[2]) : null);
+      // Broad early-career range: retain unknown experience and jobs starting at 0-3 years; do not reject on maximum years alone.
+      const experienceEligible = minExp === null || minExp <= 3;
+      const roleEligible = titleMatch || familyMatch || skillMatch;
+      const score = Math.min(100, job.match_score + (titleMatch ? 30 : 0) + (familyMatch ? 12 : 0) + (experienceEligible ? 8 : 0));
+      return { ...job, experience_min: minExp, experience_max: maxExp, match_score: score,
+        relevance_reason: titleMatch ? "Title matches a target role" : skillMatch ? "Relevant resume skills found" : "Related software/AI role",
+        experience_eligible: experienceEligible, role_eligible: roleEligible };
+    })
+    .filter((job: any) => job.role_eligible && job.experience_eligible)
     .filter((job: any) => !postedWithin || job.age_days === null || job.age_days <= Number(postedWithin))
     .filter((job: any) => workModeFilter === "any" ||
       (workModeFilter === "remote" && /remote/i.test(job.work_mode)) ||
