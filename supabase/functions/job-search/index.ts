@@ -85,7 +85,9 @@ function normalizeApifyJob(job: any, source: string): any | null {
     salary_max: Number(salary.salaryMax ?? job.salaryMax ?? job.salary_max) || null,
     salary_text: firstString(salary, ["salaryText"]) || firstString(job, ["salary", "salaryText"]),
     salary_currency: firstString(salary, ["salaryCurrency"]) || "INR",
-    salary_type: firstString(salary, ["salaryType"]) || "YEAR",\n    experience_min: Number.isFinite(expMin) ? expMin : null, experience_max: Number.isFinite(expMax) ? expMax : null,\n    experience_text: experience, job_skills: jobSkills,
+    salary_type: firstString(salary, ["salaryType"]) || "YEAR",
+    experience_min: Number.isFinite(expMin) ? expMin : null, experience_max: Number.isFinite(expMax) ? expMax : null,
+    experience_text: experience, job_skills: jobSkills,
   };
 }
 
@@ -158,7 +160,8 @@ Deno.serve(async (req) => {
   const locationText = location.toLowerCase();
   // Search multiple role families, not only exact resume keywords. Resume skills are additional discovery terms.
   const requestedRoles = String(body.query || "Python Developer, AI Developer, Full Stack Developer, GenAI Developer")
-    .split(/[,;\n]+/).map((x) => x.trim()).filter(Boolean).slice(0, 8);
+    .split(/[,;
+]+/).map((x) => x.trim()).filter(Boolean).slice(0, 8);
   const roleTerms = requestedRoles.length ? requestedRoles : ["Python Developer", "AI Developer", "Full Stack Developer", "GenAI Developer"];
   const searchTerms = [...new Set([...roleTerms, ...resumeSkills.slice(0, 4)])].slice(0, 12);
   const apifyToken = Deno.env.get("APIFY_API_TOKEN");
