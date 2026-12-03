@@ -3,6 +3,7 @@ import asyncio, json, os
 from typing import Any
 import httpx
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -47,7 +48,7 @@ SCHEMA = {
 class BatchRequest(BaseModel):
     jobs: list[dict[str, Any]] = Field(min_length=1, max_length=25)
     resume_text: str = Field(min_length=80, max_length=18000)
-    career_profile: dict[str, Any] = {}
+    career_profile: dict[str, Any] = Field(default_factory=dict)
 
 SYSTEM = """You are a careful job application drafting assistant. Analyse the supplied job description first, then use the resume and career profile only as evidence.
 Never invent employers, dates, years of experience, degrees, tools, achievements, metrics, salary, notice period or work authorization.
@@ -62,8 +63,11 @@ Return only the requested JSON schema."""
 async def origin_guard(request: Request, call_next):
     origin = request.headers.get("origin")
     if origin and origin not in ALLOWED_ORIGINS:
-        raise HTTPException(status_code=403, detail="Origin not allowed")
-    return await call_next(request)
+        return JSONResponse(status_code=403, content={"detail": "Origin not allowed"})
+    response = await call_next(request)
+    if request.headers.get("access-control-request-private-network") == "true":
+        response.headers["Access-Control-Allow-Private-Network"] = "true"
+    return response
 
 @app.get("/health")
 async def health():
