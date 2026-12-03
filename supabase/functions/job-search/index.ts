@@ -160,8 +160,7 @@ Deno.serve(async (req) => {
   const locationText = location.toLowerCase();
   // Search multiple role families, not only exact resume keywords. Resume skills are additional discovery terms.
   const requestedRoles = String(body.query || "Python Developer, AI Developer, Full Stack Developer, GenAI Developer")
-    .split(/[,;
-]+/).map((x) => x.trim()).filter(Boolean).slice(0, 8);
+    .split(/[,;]+/).map((x) => x.trim()).filter(Boolean).slice(0, 8);
   const roleTerms = requestedRoles.length ? requestedRoles : ["Python Developer", "AI Developer", "Full Stack Developer", "GenAI Developer"];
   const searchTerms = [...new Set([...roleTerms, ...resumeSkills.slice(0, 4)])].slice(0, 12);
   const apifyToken = Deno.env.get("APIFY_API_TOKEN");
