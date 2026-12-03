@@ -72,7 +72,8 @@ function normalizeApifyJob(job: any, source: string): any | null {
   const remote = loc?.isRemote === true || job.isRemote === true;
   const workMode = firstString(job, ["workMode", "work_mode", "workplaceType", "workplace_type"]) ||
     (remote ? "Remote" : /hybrid/i.test(description) ? "Hybrid" : "On-site");
-  const salary = job.salary || {};\n  const experience = firstString(job, ["experience", "experienceText", "experience_range", "experienceRange"]);\n  const expMin = Number(job.experience_min ?? job.minExperience ?? job.min_experience ?? job.experienceMin);\n  const expMax = Number(job.experience_max ?? job.maxExperience ?? job.max_experience ?? job.experienceMax);\n  const jobSkills = Array.isArray(job.skills) ? job.skills.filter((x: unknown) => typeof x === "string") : [];
+  const salary = job.salary || {};
+  const experience = firstString(job, ["experience", "experienceText", "experience_range", "experienceRange"]);\n  const expMin = Number(job.experience_min ?? job.minExperience ?? job.min_experience ?? job.experienceMin);\n  const expMax = Number(job.experience_max ?? job.maxExperience ?? job.max_experience ?? job.experienceMax);\n  const jobSkills = Array.isArray(job.skills) ? job.skills.filter((x: unknown) => typeof x === "string") : [];
   return {
     source, source_job_id: String(id), title, company: company || "Not listed",
     location: location || "India", work_mode: workMode, description, apply_url: applyUrl,
