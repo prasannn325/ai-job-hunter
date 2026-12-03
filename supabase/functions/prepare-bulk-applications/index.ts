@@ -62,7 +62,17 @@ Deno.serve(async req=>{
  const profileData={...(profile?.career_profile||{}),experience_years:profile?.career_profile?.experience_years??profile?.experience_years,preferred_locations:profile?.career_profile?.preferred_locations??profile?.preferred_locations};
  const skills=extractSkills(resume.extracted_text);
  const todo=jobs.filter((j:any)=>!already.has(j.id));
+ const localDrafts=new Map((Array.isArray(body.local_drafts)?body.local_drafts:[])
+  .filter((x:any)=>x&&typeof x.job_id==="string"&&x.draft&&typeof x.draft==="object")
+  .map((x:any)=>[x.job_id,x.draft]));
  const generated=await mapLimit(todo,3,async(job:any)=>{
+  const local=localDrafts.get(job.id);
+  if(local){
+   const required=["cover_letter","resume_profile_summary","screening_answers","jd_requirements","evidenced_skills","unverified_requirements"];
+   const valid=required.every((key)=>key in local);
+   if(!valid)return {job,draft:fallbackDraft(job,resume.extracted_text,profileData,skills),error:"Local AI draft was incomplete"};
+   return {job,draft:{...local,model_used:String(local.model_used||"local_ollama")},error:null};
+  }
   try{return {job,draft:await aiDraft(job,resume.extracted_text,profileData,skills),error:null};}
   catch(e){return {job,draft:fallbackDraft(job,resume.extracted_text,profileData,skills),error:e instanceof Error?e.message:"AI generation failed"};}
  });
@@ -73,5 +83,5 @@ Deno.serve(async req=>{
   submission_policy:"Draft only. User must review and submit; no portal submission is performed."
  }}));
  let created:any[]=[];if(rows.length){const {data,error}=await admin.from("applications").insert(rows).select("id,job_id,status,cover_letter,answers,created_at");if(error)return reply({error:error.message},500);created=data||[];}
- return reply({created,created_count:created.length,skipped_existing:already.size,requested_count:ids.length,ai_enabled:!!Deno.env.get("OPENAI_API_KEY"),model:"gpt-5.4-mini",requires_human_submission:true,note:"JD-first drafts prepared. Screening answers are suggestions until verified against the actual application form. No external application was submitted."});
+ return reply({created,created_count:created.length,skipped_existing:already.size,requested_count:ids.length,ai_enabled:generated.some((x:any)=>String(x.draft?.model_used||"").includes("qwen")||String(x.draft?.model_used||"").includes("ollama")),model:generated.map((x:any)=>x.draft?.model_used).filter(Boolean).join(", "),requires_human_submission:true,note:"JD-first drafts prepared. Screening answers are suggestions until verified against the actual application form. No external application was submitted."});
 });
